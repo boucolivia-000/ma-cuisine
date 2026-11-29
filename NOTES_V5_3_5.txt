@@ -1,0 +1,1 @@
+Liste unique visible : conservation de la liste active, autres anciennes listes conservées dans les données pour récupération. Sélection des cinq semaines avec dates et compteur. Stockage IndexedDB inchangé. Génération volontaire uniquement.

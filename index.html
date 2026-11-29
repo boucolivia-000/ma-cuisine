@@ -538,6 +538,7 @@ function ensureShoppingCollections(){
  }
  if(!data.shoppingCollections.some(l=>l.id===data.activeShoppingCollection))data.activeShoppingCollection=data.shoppingCollections[0].id;
  const list=data.shoppingCollections.find(l=>l.id===data.activeShoppingCollection);
+ list.mode="recipes";if(!Array.isArray(list.weeks))list.weeks=[0];
  if(!list.snapshot||!Array.isArray(list.snapshot.items))list.snapshot={items:[],checked:{},revision:shoppingRev(),cleared:true};
  data.shoppingList=list.snapshot;
  return list;
@@ -563,10 +564,9 @@ window.removeShoppingCollection=()=>{if(data.shoppingCollections.length<=1){aler
 window.addSimpleArticles=()=>{const el=document.getElementById("nkSimpleInput"),l=ensureShoppingCollections();if(!el)return;const names=el.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);names.forEach(name=>l.snapshot.items.push({key:"manual|"+uid("simple"),name,manual:true,section:"",qty:0,unit:""}));el.value="";markShoppingChanged();drawShop()};
 window.removeSimpleArticle=k=>{removeShopItem(k)};
 function shoppingCollectionsHeader(){
- const active=ensureShoppingCollections();const isSimple=active.mode==="simple";
- return `<div class="card"><h3>Mes listes de courses</h3><div class="nk-listbar">${data.shoppingCollections.map(l=>`<button type="button" class="${l.id===active.id?"active":"outline"}" onclick="selectShoppingCollection('${escapeHtml(l.id)}')">${escapeHtml(l.name)}</button>`).join("")}</div>
- <details><summary>＋ Créer une liste</summary><div class="nk-list-ctrl"><input id="nkNewListName" placeholder="Nom de la liste"><select id="nkNewListMode" onchange="document.getElementById('nkNewWeeks').hidden=this.value==='simple'"><option value="recipes">Liste avec recettes</option><option value="simple">Liste simplifiée</option></select></div><div id="nkNewWeeks" class="nk-week-grid">${[0,1,2,3,4].map(w=>`<label><input class="nk-week-choice" type="checkbox" value="${w}" ${w===0?"checked":""}>S${w+1}</label>`).join("")}</div><button class="primary" type="button" onclick="createShoppingCollection()">Créer</button></details>
- <details><summary>✎ Modifier la liste active</summary><div class="nk-list-ctrl"><input id="nkRenameList" value="${escapeHtml(active.name)}"><button class="outline" onclick="renameShoppingCollection()">Renommer</button><button class="nk-flower" title="Supprimer la liste" onclick="removeShoppingCollection()">×</button></div>${!isSimple?`<div class="muted">Semaines sélectionnées (sur 5)</div><div class="nk-week-grid">${[0,1,2,3,4].map(w=>`<label><input class="nk-active-week" type="checkbox" value="${w}" ${active.weeks.includes(w)?"checked":""} onchange="setShoppingCollectionWeeks()">S${w+1}</label>`).join("")}</div>`:""}</details></div>`;
+ const active=ensureShoppingCollections();
+ const weeks=Array.isArray(active.weeks)?active.weeks:[0];
+ return `<div class="card"><h3>Semaines de courses</h3><p class="muted">Choisis les semaines du planning à inclure dans ta liste unique.</p><div style="display:grid;gap:8px">${[0,1,2,3,4].map(w=>{const ds=weekDates(w),fmt=d=>d.toLocaleDateString("fr-FR",{day:"numeric",month:"long",year:"numeric"});return `<label style="display:flex;align-items:center;gap:10px;padding:8px;border:1px solid #ded8cd;border-radius:12px"><input style="width:auto" class="nk-active-week" type="checkbox" value="${w}" ${weeks.includes(w)?"checked":""} onchange="setShoppingCollectionWeeks()"><span>${w===0?"Cette semaine":w===1?"Semaine prochaine":"Semaine "+(w+1)}<br><small>Du ${fmt(ds[0])} au ${fmt(ds[6])}</small></span></label>`}).join("")}</div><p class="muted">${weeks.length} semaine${weeks.length!==1?"s":""} sélectionnée${weeks.length!==1?"s":""}. La liste ne change que lorsque tu la génères.</p></div>`;
 }
 function drawSimpleShopping(){const l=ensureShoppingCollections(),shop=l.snapshot;
  return `<div class="card"><h3>Liste simplifiée : ${escapeHtml(l.name)}</h3><p class="muted">Un article par ligne, sans quantité ni catégorie.</p><textarea id="nkSimpleInput" rows="6" placeholder="Tomates\nPain\nŒufs"></textarea><button class="primary" onclick="addSimpleArticles()">Enregistrer les articles</button></div><div class="card"><h3>Articles (${shop.items.length})</h3>${shop.items.map(i=>`<div class="nk-simple-row"><span>${escapeHtml(i.name)}</span><button class="nk-flower" aria-label="Retirer ${escapeHtml(i.name)}" onclick="removeSimpleArticle('${encodeURIComponent(i.key).replace(/'/g,"%27")}')">×</button></div>`).join("")||'<div class="muted">Liste vide.</div>'}<div class="nk-list-ctrl"><button class="outline" disabled>💾 Enregistrement automatique</button><button class="outline" onclick="openClearShopping()">Vider la liste</button></div></div>`;
@@ -1208,13 +1208,13 @@ function drawShop(){
    return;
  }
  const activeCollection=ensureShoppingCollections();
- if(activeCollection.mode==="simple"){c.innerHTML=shoppingCollectionsHeader()+drawSimpleShopping();return}
+ 
  let startWeek=Math.min(4,Math.max(0,+data.shoppingStartWeek||0)), weeks=Math.min(data.shoppingWeeks||1,5-startWeek);
  const shop=shoppingSnapshot();if(!shop.checked)shop.checked={};let visible=shop.items;
  let active=visible.filter(i=>!shop.checked?.[i.key]), bought=visible.filter(i=>!!shop.checked?.[i.key]);
  let search=window.shopSearch||"";active=active.filter(i=>normalize(i.name).includes(normalize(search)));let groups={};active.forEach(i=>(groups[shoppingRayon(i.name,i.section)]??=[]).push(i));Object.values(groups).forEach(arr=>arr.sort((a,b)=>a.name.localeCompare(b.name,"fr")));groups=Object.fromEntries(Object.entries(groups).sort((a,b)=>(SHOP_RAYONS.indexOf(a[0])+100)%100-(SHOP_RAYONS.indexOf(b[0])+100)%100));
  c.innerHTML=shoppingCollectionsHeader()+`<div class="card"><div class="actions2"><button type="button" class="outline" disabled>💾 Enregistrement automatique</button><button type="button" class="outline" onclick="openClearShopping()">Vider la liste</button></div><div class="muted">Liste enregistrée automatiquement sur ce téléphone · Sans synchronisation cloud.</div>
-  <div class="muted">Semaines de cette liste : ${(activeCollection.weeks||[]).map(w=>`S${w+1}`).join(", ")||"aucune"}</div>
+  <div class="muted">Semaines sélectionnées : ${(activeCollection.weeks||[]).map(w=>weekLabel(w)).join(" ; ")||"aucune"}</div>
   <button class="primary" style="width:100%" onclick="generateShopping()">✨ Générer ma liste</button>
   ${data.shoppingAudit?`<details class="notice"><summary>🔔 Contrôle des courses : ${data.shoppingAudit.warnings.length} alerte(s) · ${data.shoppingAudit.included}/${data.shoppingAudit.planned} recettes intégrées</summary><div>${data.shoppingAudit.warnings.slice(0,30).map(w=>`<p>${escapeHtml(w)}</p>`).join("")||"Aucune anomalie détectée."}</div></details>`:""}
   <div class="muted">${data.shoppingGeneratedAt?`Dernière génération : ${new Date(data.shoppingGeneratedAt).toLocaleString("fr-FR")}`:"Planifie tes repas puis génère la liste."}</div>
@@ -1311,7 +1311,8 @@ window.clearShoppingConfirmed=()=>{const shop=shoppingSnapshot();shop.items=[];s
 window.syncCoursesNow=async()=>{if(await saveShoppingLocal())setSyncStatus("✓ Courses enregistrées sur cet appareil");};
 window.generateShopping=()=>{
  const active=ensureShoppingCollections(),shop=shoppingSnapshot();
- const report=plannedIngredientsForWeeks(active.weeks||[]);
+ if(!active.weeks?.length){storageNotice("Choisis au moins une semaine avant de générer les courses.");return;}
+ const report=plannedIngredientsForWeeks(active.weeks);
  const manual=shop.items.filter(i=>i.manual);
  const items=Object.values(report.items).filter(i=>!pantryHas(i));
  manual.forEach(i=>{if(!items.some(v=>shoppingNameCanonical(v.name)===shoppingNameCanonical(i.name)))items.push(i)});
