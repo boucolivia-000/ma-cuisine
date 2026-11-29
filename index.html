@@ -1098,7 +1098,7 @@ function historyHTML(){
 }
 
 function shopping(){
- head("Courses","Ta liste calculée automatiquement");
+ head("Courses","Liste unique · V5.3.6");
  view.innerHTML=`<div class="tabs"><button class="${shoppingTab==="liste"?"active":""}" onclick="setShopTab('liste')">Liste</button><button class="${shoppingTab==="stock"?"active":""}" onclick="setShopTab('stock')">Stock maison</button><button class="${shoppingTab==="partage"?"active":""}" onclick="setShopTab('partage')">Partage</button></div><div id="shopContent"></div>`;
  drawShop();
 }
@@ -1231,18 +1231,7 @@ function drawShop(){
  <button class="chipfilter" onclick="quickManual('Parapharmacie')">✚ Parapharmacie</button>
 </div></div>
 <button class="outline" style="width:100%" onclick="manualDialog.showModal()">＋ Ajouter un article</button>`;
- const weekLabel=o=>{
-   const ds=weekDates(o),a=ds[0],b=ds[6],fmt=d=>d.toLocaleDateString("fr-FR",{day:"2-digit",month:"2-digit"});
-   return `${o===0?"Cette semaine":o===1?"Semaine prochaine":`Dans ${o} semaines`} · ${fmt(a)} au ${fmt(b)}`;
- };
  $("#shopSearchInput").oninput=e=>{window.shopSearch=e.target.value;drawShop();let inp=$("#shopSearchInput");inp.focus();inp.setSelectionRange(inp.value.length,inp.value.length)};
- if($("#shopStartWeek"))$("#shopStartWeek").innerHTML=[0,1,2,3,4].map(o=>`<option value="${o}">${weekLabel(o)}</option>`).join("");
- if($("#shopStartWeek"))$("#shopStartWeek").value=startWeek;
- const maxWeeks=5-startWeek;
- if($("#shopWeeks"))$("#shopWeeks").innerHTML=Array.from({length:maxWeeks},(_,i)=>i+1).map(n=>`<option value="${n}">${n} semaine${n>1?"s":""}</option>`).join("");
- if($("#shopWeeks"))$("#shopWeeks").value=weeks;
- if($("#shopStartWeek"))$("#shopStartWeek").onchange=e=>{data.shoppingStartWeek=+e.target.value;data.shoppingWeeks=Math.min(data.shoppingWeeks||1,5-data.shoppingStartWeek);save(true);drawShop()};
- if($("#shopWeeks"))$("#shopWeeks").onchange=e=>{data.shoppingWeeks=+e.target.value;save(true);drawShop()};
 }
 window.showShopOrigins=k=>{
  const key=decodeURIComponent(k),start=Math.min(4,+data.shoppingStartWeek||0),weeks=Math.min(data.shoppingWeeks||1,5-start);
@@ -1396,6 +1385,8 @@ async function startApp(){
 }
 startApp().catch(e=>{console.error(e);storageNotice('Démarrage incomplet. Vos données locales sont conservées.');});
 if("serviceWorker" in navigator){
+  let hadController=!!navigator.serviceWorker.controller, reloaded=false;
+  navigator.serviceWorker.addEventListener("controllerchange",()=>{if(hadController&&!reloaded){reloaded=true;location.reload();}});
   navigator.serviceWorker.register("./sw.js",{updateViaCache:"none"}).then(reg=>{
     reg.update().catch(()=>{});
   }).catch(()=>{});

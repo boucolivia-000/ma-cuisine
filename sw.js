@@ -1,4 +1,4 @@
-const CACHE="nout-kaz-v5-3-5";
+const CACHE="nout-kaz-v5-3-6";
 const STATIC=["./index.html","./manifest.json","./nout-kaz-icon.png","./cat-sauces.webp"];
 
 self.addEventListener("install",event=>{
@@ -9,7 +9,7 @@ self.addEventListener("install",event=>{
 self.addEventListener("activate",event=>{
   event.waitUntil(
     caches.keys()
-      .then(keys=>Promise.all(keys.filter(k=>k!==CACHE).map(k=>caches.delete(k))))
+      .then(keys=>Promise.all(keys.filter(k=>k.startsWith("nout-kaz-")&&k!==CACHE).map(k=>caches.delete(k))))
       .then(()=>self.clients.claim())
   );
 });

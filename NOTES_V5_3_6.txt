@@ -1,0 +1,1 @@
+Correction du rendu Courses (weekLabel masqué par une déclaration locale), numéro de version visible et actualisation du service worker. Anciennes listes conservées en arrière-plan.
