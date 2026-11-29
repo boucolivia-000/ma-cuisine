@@ -449,34 +449,29 @@ steps:["Émincer l'oignon et l'ail.","Faire revenir dans l'huile d'olive.","Ajou
 {qty:1,unit:"pièce",name:"courgette",section:"Fruits & légumes"},{qty:2,unit:"pièce",name:"carotte",section:"Fruits & légumes"},{qty:1,unit:"pièce",name:"oignon",section:"Fruits & légumes"},{qty:1,unit:"boîte",name:"lait de coco",section:"Épicerie"}],steps:["Couper les légumes.","Faire revenir l'oignon.","Ajouter les légumes.","Verser le lait de coco et laisser mijoter."]}
 ],planning:{},checked:{},manual:[],pantry:[],history:[],shoppingWeeks:1,shoppingGeneratedAt:null};
 
-let data=JSON.parse(localStorage.getItem(KEY)||JSON.stringify(seed));
+function legacyRead(key,fallback=null){try{return JSON.parse(localStorage.getItem(key))??fallback}catch(e){return fallback}}
+let data=legacyRead(KEY,JSON.parse(JSON.stringify(seed)));
+let nkDB, storageReady=false;
+function storageNotice(message){let el=document.getElementById('nkStorageNotice');if(!el){el=document.createElement('div');el.id='nkStorageNotice';el.setAttribute('role','alert');el.style.cssText='position:fixed;top:0;left:0;right:0;z-index:99999;background:#fff0db;color:#703b22;padding:12px;font-size:14px';document.body.append(el)}el.textContent=message}
+function openStorage(){return new Promise((resolve,reject)=>{const r=indexedDB.open('nout-kaz-storage-v534',1);r.onupgradeneeded=()=>r.result.createObjectStore('state');r.onsuccess=()=>{nkDB=r.result;resolve()};r.onerror=()=>reject(r.error);r.onblocked=()=>reject(new Error('Stockage bloqué'))})}
+function readStorage(key){return new Promise((resolve,reject)=>{const r=nkDB.transaction('state').objectStore('state').get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
+function writeStorage(key,value){return new Promise((resolve,reject)=>{try{const tx=nkDB.transaction('state','readwrite');tx.objectStore('state').put(value,key);tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(tx.error)}catch(e){reject(e)}})}
+function persist(key,value){if(!storageReady){storageNotice('Stockage indisponible : modifications non sauvegardées. Exportez vos données.');return Promise.resolve(false)}return writeStorage(key,value).then(()=>true).catch(e=>{console.error(e);storageNotice('Échec de sauvegarde locale. Exportez vos données avant de fermer.');return false})}
+
 if(!data.pantry)data.pantry=[]; if(!data.history)data.history=[]; if(!data.manual)data.manual=[]; if(!Array.isArray(data.essentials))data.essentials=defaultEssentials(); if(data.shoppingStartWeek==null)data.shoppingStartWeek=0;
 const SHOP_CHECKED_KEY="nout-kaz-shopping-checked-v1";
 // V5: explicit shared shopping snapshot. It never regenerates on a normal render.
 const SHOP_LOCAL_BACKUP="nout-kaz-shopping-snapshot-v5";
 // V5.3.3: les listes de courses sont exclusivement locales sur cet appareil.
 const SHOP_COLLECTIONS_LOCAL_KEY="nout-kaz-shopping-collections-local-v533";
-function saveShoppingLocal(){
- if(Array.isArray(data.shoppingCollections)){
-  const active=data.shoppingCollections.find(l=>l.id===data.activeShoppingCollection);
-  if(active)active.snapshot=data.shoppingList;
- }
- const payload={collections:data.shoppingCollections||[],activeId:data.activeShoppingCollection||"main",audit:data.shoppingAudit||null,generatedAt:data.shoppingGeneratedAt||null};
- localStorage.setItem(SHOP_COLLECTIONS_LOCAL_KEY,JSON.stringify(payload));
+function shoppingPayload(){
+ if(Array.isArray(data.shoppingCollections)){const active=data.shoppingCollections.find(l=>l.id===data.activeShoppingCollection);if(active)active.snapshot=data.shoppingList;}
+ return {collections:data.shoppingCollections||[],activeId:data.activeShoppingCollection||"main",audit:data.shoppingAudit||null,generatedAt:data.shoppingGeneratedAt||null};
 }
-function restoreShoppingLocal(){
- try{
-  const raw=localStorage.getItem(SHOP_COLLECTIONS_LOCAL_KEY);
-  if(raw){const local=JSON.parse(raw);
-   if(Array.isArray(local.collections)&&local.collections.length){
-    data.shoppingCollections=local.collections;
-    data.activeShoppingCollection=local.activeId;
-    data.shoppingAudit=local.audit;data.shoppingGeneratedAt=local.generatedAt;
-   }
-  }
-  ensureShoppingCollections();
-  saveShoppingLocal();
- }catch(e){console.error("Restauration des courses locales",e);ensureShoppingCollections()}
+function saveShoppingLocal(){return persist('shopping',shoppingPayload())}
+function restoreShoppingLocal(local){
+ if(Array.isArray(local?.collections)&&local.collections.length){data.shoppingCollections=local.collections;data.activeShoppingCollection=local.activeId;data.shoppingAudit=local.audit;data.shoppingGeneratedAt=local.generatedAt;}
+ ensureShoppingCollections();
 }
 function withoutCloudShopping(value){
  const copy={...value};
@@ -492,7 +487,7 @@ function applyRemoteKeepingLocal(remote){
  restoreShoppingLocal();
  if(!data.pantry)data.pantry=[];if(!data.history)data.history=[];if(!data.manual)data.manual=[];
  if(!Array.isArray(data.essentials))data.essentials=defaultEssentials();
- localStorage.setItem(KEY,JSON.stringify(data));
+ persist('main',withoutCloudShopping(data));
 }
 
 function shoppingRev(){return new Date().toISOString()+"-"+Math.random().toString(36).slice(2,8)}
@@ -506,9 +501,7 @@ function shoppingSnapshot(){
 }
 function markShoppingChanged(){
  const shop=shoppingSnapshot();shop.revision=shoppingRev();
- localStorage.setItem(SHOP_LOCAL_BACKUP,JSON.stringify(shop));
  saveShoppingLocal();
- save(true,true);
 }
 function acceptShopping(remote){
  // Legacy single-list merge is only valid for old data without collections.
@@ -576,11 +569,11 @@ function shoppingCollectionsHeader(){
  <details><summary>✎ Modifier la liste active</summary><div class="nk-list-ctrl"><input id="nkRenameList" value="${escapeHtml(active.name)}"><button class="outline" onclick="renameShoppingCollection()">Renommer</button><button class="nk-flower" title="Supprimer la liste" onclick="removeShoppingCollection()">×</button></div>${!isSimple?`<div class="muted">Semaines sélectionnées (sur 5)</div><div class="nk-week-grid">${[0,1,2,3,4].map(w=>`<label><input class="nk-active-week" type="checkbox" value="${w}" ${active.weeks.includes(w)?"checked":""} onchange="setShoppingCollectionWeeks()">S${w+1}</label>`).join("")}</div>`:""}</details></div>`;
 }
 function drawSimpleShopping(){const l=ensureShoppingCollections(),shop=l.snapshot;
- return `<div class="card"><h3>Liste simplifiée : ${escapeHtml(l.name)}</h3><p class="muted">Un article par ligne, sans quantité ni catégorie.</p><textarea id="nkSimpleInput" rows="6" placeholder="Tomates\nPain\nŒufs"></textarea><button class="primary" onclick="addSimpleArticles()">Enregistrer les articles</button></div><div class="card"><h3>Articles (${shop.items.length})</h3>${shop.items.map(i=>`<div class="nk-simple-row"><span>${escapeHtml(i.name)}</span><button class="nk-flower" aria-label="Retirer ${escapeHtml(i.name)}" onclick="removeSimpleArticle('${encodeURIComponent(i.key)}')">×</button></div>`).join("")||'<div class="muted">Liste vide.</div>'}<div class="nk-list-ctrl"><button class="outline" disabled>💾 Enregistrement automatique</button><button class="outline" onclick="openClearShopping()">Vider la liste</button></div></div>`;
+ return `<div class="card"><h3>Liste simplifiée : ${escapeHtml(l.name)}</h3><p class="muted">Un article par ligne, sans quantité ni catégorie.</p><textarea id="nkSimpleInput" rows="6" placeholder="Tomates\nPain\nŒufs"></textarea><button class="primary" onclick="addSimpleArticles()">Enregistrer les articles</button></div><div class="card"><h3>Articles (${shop.items.length})</h3>${shop.items.map(i=>`<div class="nk-simple-row"><span>${escapeHtml(i.name)}</span><button class="nk-flower" aria-label="Retirer ${escapeHtml(i.name)}" onclick="removeSimpleArticle('${encodeURIComponent(i.key).replace(/'/g,"%27")}')">×</button></div>`).join("")||'<div class="muted">Liste vide.</div>'}<div class="nk-list-ctrl"><button class="outline" disabled>💾 Enregistrement automatique</button><button class="outline" onclick="openClearShopping()">Vider la liste</button></div></div>`;
 }
 
-let localShopChecked=JSON.parse(localStorage.getItem(SHOP_CHECKED_KEY)||"{}");
-function saveLocalShopChecked(){localStorage.setItem(SHOP_CHECKED_KEY,JSON.stringify(localShopChecked))}
+let localShopChecked=legacyRead(SHOP_CHECKED_KEY,{});
+function saveLocalShopChecked(){return persist("checked",localShopChecked)}
 let current="home", weekOffset=0, recipePhoto="", recipeFilter="Toutes", shoppingTab="liste";
 let currentUser=null, householdUuid=null, remoteRowId=null, syncTimer=null, isApplyingRemote=false, lastRemoteUpdatedAt=null;
 window.addEventListener("online",()=>{if(currentUser&&householdUuid)pushRemote()});
@@ -599,7 +592,7 @@ function setSyncStatus(text,offline=false){
 async function save(norender=false,localOnly=false){
  if(Array.isArray(data.shoppingCollections)){const active=data.shoppingCollections.find(l=>l.id===data.activeShoppingCollection);if(active)active.snapshot=data.shoppingList}
  saveShoppingLocal();
- localStorage.setItem(KEY,JSON.stringify(data));
+ if(!localOnly)persist('main',withoutCloudShopping(data));
  if(!norender)render();
  if(!localOnly && currentUser && householdUuid && !isApplyingRemote){
    clearTimeout(syncTimer);
@@ -653,7 +646,7 @@ async function bootAuth(){
  const {data:{session}}=await sb.auth.getSession();
  if(session){
    currentUser=session.user; $("#authScreen").style.display="none"; $("#app").style.display="";
-   try{await loadRemote()}catch(err){console.error(err);setSyncStatus("⚠ Sync",true);alert(err.message)}
+   try{await loadRemote()}catch(err){console.error(err);setSyncStatus("⚠ Sync",true);storageNotice("Synchronisation indisponible : données locales affichées.");render()}
  }else{
    currentUser=null; $("#app").style.display="none"; $("#authScreen").style.display="grid";
  }
@@ -1228,8 +1221,8 @@ function drawShop(){
  </div>
  <div class="card essentials-launch"><button type="button" class="outline essentials-launch-button" onclick="openEssentials()">🧺 Mes indispensables <span>Choisir les produits récurrents</span></button></div>
  <div class="searchbar"><input id="shopSearchInput" placeholder="Rechercher un article…" value="${escapeHtml(window.shopSearch||"")}"></div>
- ${Object.keys(groups).length?Object.entries(groups).map(([sec,arr])=>`<div class="card group"><h3>${escapeHtml(sec)} <span class="badge">${arr.length}</span></h3>${arr.map(i=>`<div class="shoprow" data-shop-key="${encodeURIComponent(i.key)}" onclick="takeShopItem(event,'${encodeURIComponent(i.key)}',this)">${i.origins?.length?`<button class="shop-origin" type="button" onclick="event.stopPropagation();showShopOrigins('${encodeURIComponent(i.key)}')" title="Voir les recettes"><svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 13a4 4 0 0 1-1-7.8 5 5 0 0 1 9-1 4.5 4.5 0 0 1 5 8.8"/><path d="M6 12v8h12v-8M6 17h12"/></svg></button>`:""}<span class="shop-ingredient-art" aria-hidden="true">${ingredientSymbol(i.name)}</span><span class="shop-main">${i.displayQty?escapeHtml(i.displayQty):`${fmtNum(i.qty)} ${escapeHtml(i.unit||"")}`} ${escapeHtml(i.name)}</span><button type="button" class="nk-flower" title="Retirer de la liste" onclick="event.stopPropagation();removeShopItem('${encodeURIComponent(i.key)}')">×</button></div>`).join("")}</div>`).join(""):'<div class="card empty">Tout est pris 🎉</div>'}
- ${bought.length?`<details class="card bought-box"><summary>Produits déjà pris (${bought.length})</summary>${bought.map(i=>`<div class="shoprow done" onclick="restoreShopItem('${encodeURIComponent(i.key)}')"><span class="shop-ingredient-art" aria-hidden="true">${ingredientSymbol(i.name)}</span><span class="shop-main">${i.displayQty?escapeHtml(i.displayQty):`${fmtNum(i.qty)} ${escapeHtml(i.unit||"")}`} ${escapeHtml(i.name)}</span></div>`).join("")}</details>`:""}
+ ${Object.keys(groups).length?Object.entries(groups).map(([sec,arr])=>`<div class="card group"><h3>${escapeHtml(sec)} <span class="badge">${arr.length}</span></h3>${arr.map(i=>`<div class="shoprow" data-shop-key="${encodeURIComponent(i.key).replace(/'/g,"%27")}" onclick="takeShopItem(event,'${encodeURIComponent(i.key).replace(/'/g,"%27")}',this)">${i.origins?.length?`<button class="shop-origin" type="button" onclick="event.stopPropagation();showShopOrigins('${encodeURIComponent(i.key).replace(/'/g,"%27")}')" title="Voir les recettes"><svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 13a4 4 0 0 1-1-7.8 5 5 0 0 1 9-1 4.5 4.5 0 0 1 5 8.8"/><path d="M6 12v8h12v-8M6 17h12"/></svg></button>`:""}<span class="shop-ingredient-art" aria-hidden="true">${ingredientSymbol(i.name)}</span><span class="shop-main">${i.displayQty?escapeHtml(i.displayQty):`${fmtNum(i.qty)} ${escapeHtml(i.unit||"")}`} ${escapeHtml(i.name)}</span><button type="button" class="nk-flower" title="Retirer de la liste" onclick="event.stopPropagation();removeShopItem('${encodeURIComponent(i.key).replace(/'/g,"%27")}')">×</button></div>`).join("")}</div>`).join(""):'<div class="card empty">Tout est pris 🎉</div>'}
+ ${bought.length?`<details class="card bought-box"><summary>Produits déjà pris (${bought.length})</summary>${bought.map(i=>`<div class="shoprow done" onclick="restoreShopItem('${encodeURIComponent(i.key).replace(/'/g,"%27")}')"><span class="shop-ingredient-art" aria-hidden="true">${ingredientSymbol(i.name)}</span><span class="shop-main">${i.displayQty?escapeHtml(i.displayQty):`${fmtNum(i.qty)} ${escapeHtml(i.unit||"")}`} ${escapeHtml(i.name)}</span></div>`).join("")}</details>`:""}
  <div class="card"><h3>Ajouter autre chose</h3><div class="chips">
  <button class="chipfilter" onclick="quickManual('Hygiène')">🧴 Hygiène</button>
  <button class="chipfilter" onclick="quickManual('Entretien')">🧹 Entretien</button>
@@ -1315,7 +1308,7 @@ window.removeShopItem=k=>{
 window.openClearShopping=()=>{document.getElementById('clearShoppingDialog').showModal()};
 window.clearShoppingConfirmed=()=>{const shop=shoppingSnapshot();shop.items=[];shop.checked={};shop.cleared=true;markShoppingChanged();document.getElementById('clearShoppingDialog').close();drawShop()};
 
-window.syncCoursesNow=()=>{saveShoppingLocal();setSyncStatus("✓ Courses enregistrées sur cet appareil");};
+window.syncCoursesNow=async()=>{if(await saveShoppingLocal())setSyncStatus("✓ Courses enregistrées sur cet appareil");};
 window.generateShopping=()=>{
  const active=ensureShoppingCollections(),shop=shoppingSnapshot();
  const report=plannedIngredientsForWeeks(active.weeks||[]);
@@ -1386,8 +1379,21 @@ setInterval(async()=>{
  }catch(e){}
 },600000);
 
-restoreShoppingLocal();
-bootAuth();
+async function startApp(){
+ try{
+ await openStorage();
+ const main=await readStorage('main'), shopping=await readStorage('shopping');
+ if(main)data={...seed,...main};
+ if(!shopping&&!data.shoppingCollections&&!data.shoppingList){const old=legacyRead(SHOP_LOCAL_BACKUP);if(old?.items)data.shoppingList=old;}
+ restoreShoppingLocal(shopping||legacyRead(SHOP_COLLECTIONS_LOCAL_KEY));
+ if(!Array.isArray(data.essentials))data.essentials=defaultEssentials();
+ await writeStorage('shopping',shoppingPayload());await writeStorage('main',withoutCloudShopping(data));
+ storageReady=true;
+ // Keep legacy data untouched as a recovery copy; never write large values to localStorage again.
+ }catch(e){console.error(e);restoreShoppingLocal(legacyRead(SHOP_COLLECTIONS_LOCAL_KEY));storageNotice('Stockage local indisponible. Exportez vos données avant toute modification.');}
+ render();await bootAuth();
+}
+startApp().catch(e=>{console.error(e);storageNotice('Démarrage incomplet. Vos données locales sont conservées.');});
 if("serviceWorker" in navigator){
   navigator.serviceWorker.register("./sw.js",{updateViaCache:"none"}).then(reg=>{
     reg.update().catch(()=>{});
